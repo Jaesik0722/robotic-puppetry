@@ -1,0 +1,10 @@
+# environments / caches
+.venv/
+__pycache__/
+*.pyc
+
+# upstream clones + model weights (~19 GB)
+/third_party/
+
+# generated motions, previews, robot runs
+/outputs/

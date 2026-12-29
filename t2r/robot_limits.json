@@ -1,0 +1,22 @@
+{
+ "_doc": "Per-joint real-robot settings used by export.py. Angles in degrees. null = unknown/not applied. motor_deg = sign * urdf_deg + offset. FILL IN before sending to hardware.",
+ "rate_hz": 50,
+ "smooth_window_s": 0.25,
+ "default": {"min": null, "max": null, "max_vel": null, "sign": 1, "offset": 0},
+ "joints": {
+  "base_yaw_joint": {},
+  "base_pitch_joint": {},
+  "base_roll_joint": {},
+  "waist_roll_joint": {},
+  "waist_pitch_joint": {},
+  "head_yaw_joint": {},
+  "head_roll_joint": {},
+  "head_pitch_joint": {},
+  "shoulder_yaw_joint_L": {}, "shoulder_yaw_joint_R": {},
+  "shoulder_roll_joint_1_L": {}, "shoulder_roll_joint_1_R": {},
+  "shoulder_roll_joint_L": {}, "shoulder_roll_joint_R": {},
+  "shoulder_pitch_joint_L": {}, "shoulder_pitch_joint_R": {},
+  "elbow_yaw_joint_L": {}, "elbow_yaw_joint_R": {},
+  "elbow_pitch_joint_L": {}, "elbow_pitch_joint_R": {}
+ }
+}

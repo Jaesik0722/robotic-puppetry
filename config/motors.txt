@@ -1,0 +1,23 @@
+1: lower_body_yaw 1024(body turned left) ~ 3072(body turn right)
+2: lower_body_pitch 1500(body tilted back) ~ 2445(body tilted front)
+3: lower_body_roll 1535(body tilted right) ~ 2560(body tilted left)
+4: upper_body_roll 1535(body tilted right) ~ 2560(body tilted left)
+5: upper_body_pitch 1600(body tilted back) ~ 3200(body tilted front)
+
+6: head_yaw 680(head turned left) ~ 3420(head turned right)
+7: head_roll 1375(head tilted left) ~ 2735(head tilted right)
+8: headd_pitch 1560(head tilted back) ~ 2540(head tilted front)
+
+11: right_collar_roll 1375(back) ~ 2500(front)
+12: right_collar_pitch 1535(up) ~ 2600(down)
+13: right_shoulder_pitch 170(right) ~ 2500(left)
+14: right_shoulder_roll 1550(back) ~ 3460(front)
+15: right_elbow_yaw 685(left) ~ 3415(right)
+16: right_elbow_pitch 2048(center) ~ 3360(front)
+
+21: left_collar_roll 1600(back) ~ 2730(front)
+22: left_collar_pitch 1535(up) ~ 2600(down)
+23: left_shoulder_pitch 1500(right) ~ 3985(left)
+24: left_shoulder_roll 635(front) ~ 2600(back)
+25: left_elbow_yaw 685(left) ~ 3415(right)
+26: left_elbow_pitch 715(front) ~ 2048(center)
