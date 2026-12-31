@@ -12,9 +12,10 @@ MAP_JSON = os.path.join(ROOT, 'config', 'robot_map.json')
 TPR = 4096 / (2 * np.pi)
 
 # X-series control table (Protocol 2.0)
-ADDR = dict(operating_mode=11, max_pos=48, min_pos=52, torque=64, hw_error=70, profile_acc=108,
+ADDR = dict(operating_mode=11, cur_limit=38, watchdog=98, goal_cur=102, max_pos=48, min_pos=52, torque=64, hw_error=70, profile_acc=108,
             profile_vel=112, goal_pos=116, present_cur=126, present_vel=128, present_pos=132, temperature=146)
 RPM_UNIT = 0.229  # profile velocity unit (rev/min)
+MA_UNIT = 2.69    # current unit (mA)
 
 
 # ----------------------------------------------------------------------------- mapping
@@ -169,6 +170,50 @@ class DxlBus:
                     out[i] = v - (1 << 32) if v >= (1 << 31) else v
         return out
 
+    def read_modes(self):
+        with self.lock:
+            return {i: self._read(1, i, ADDR['operating_mode']) for i in self.ids}
+
+    def set_goal_current(self, ma):
+        """Current limit in current-based position mode. ma: {id: mA}. Read back, because a motor
+        silently rejects a value above its own Current Limit (EEPROM)."""
+        with self.lock:
+            for i, v in ma.items():
+                raw = int(round(v / MA_UNIT))
+                cap = self._read(2, i, ADDR['cur_limit'])
+                if not 0 < raw <= cap:
+                    raise ValueError(f'id {i}: goal current {v} mA outside (0, {cap * MA_UNIT:.0f}] mA')
+                self._write(2, i, ADDR['goal_cur'], raw)
+                got = self._read(2, i, ADDR['goal_cur'])
+                if got != raw:
+                    raise IOError(f'id {i}: goal current not accepted (wrote {raw}, reads {got})')
+
+    def set_watchdog(self, ms):
+        """Motors stop by themselves when the bus is silent for `ms` (0 = off / clear the error)."""
+        with self.lock:
+            for i in self.ids:
+                self._write(1, i, ADDR['watchdog'], 0)
+                if ms:
+                    self._write(1, i, ADDR['watchdog'], min(127, max(1, round(ms / 20))))
+
+    def read_state(self):
+        """({id: tick}, {id: mA}) in one sync read (present current .. present position)."""
+        with self.lock:
+            if not hasattr(self, '_sr_state'):
+                self._sr_state = self.sdk.GroupSyncRead(self.port, self.ph, ADDR['present_cur'], 10)
+                for i in self.ids:
+                    self._sr_state.addParam(i)
+            sr = self._sr_state
+            res = sr.txRxPacket()
+            if res != self.sdk.COMM_SUCCESS:
+                raise IOError(f'sync read failed: {self.ph.getTxRxResult(res)}')
+            pos, cur = {}, {}
+            for i in self.ids:
+                c, p = sr.getData(i, ADDR['present_cur'], 2), sr.getData(i, ADDR['present_pos'], 4)
+                cur[i] = (c - (1 << 16) if c >= (1 << 15) else c) * MA_UNIT
+                pos[i] = p - (1 << 32) if p >= (1 << 31) else p
+        return pos, cur
+
     def read_status(self):
         """{id: (temperature C, hardware error bits)}"""
         out = {}
@@ -240,6 +285,16 @@ def scan(port, bauds=(57600, 1_000_000, 2_000_000, 3_000_000, 4_000_000, 115200)
 
 
 # ----------------------------------------------------------------------------- trajectory prep
+INIT_TICK = 2048            # base pose: upright, arms hanging straight down
+HOME_MAX_DEG_S = 60.0       # a timed move to the base pose is stretched rather than exceed this
+
+
+def home_time(dist_deg, seconds):
+    """(duration, peak speed deg/s) of a min-jerk move that should take `seconds`."""
+    dur = max(seconds, 1.875 * dist_deg / HOME_MAX_DEG_S)  # min-jerk peak = 1.875 x average
+    return dur, 1.875 * dist_deg / dur
+
+
 def min_jerk(a, b, n):
     s = np.linspace(0, 1, n)[:, None]
     return a + (b - a) * (10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5)
@@ -396,9 +451,10 @@ class Player:
             with self.lock:
                 self.progress = None
 
-    def go_init(self, speed_deg_s=20.0, init_tick=2048):
+    def go_init(self, speed_deg_s=20.0, init_tick=INIT_TICK, seconds=None):
         """Torque on where the robot is, then move SLOWLY (min-jerk, peak speed_deg_s) to the init
-        pose: every motor at init_tick (2048 = upright, arms hanging straight down)."""
+        pose: every motor at init_tick (2048 = upright, arms hanging straight down).
+        seconds: take this long instead (longer only if a joint would exceed HOME_MAX_DEG_S)."""
         self.stop_flag.clear(); self.running = True; self.record = []
         try:
             self.preflight()
@@ -409,6 +465,9 @@ class Player:
             dist = np.abs(target - start).max() / TPR * 180 / np.pi
             # min-jerk peak velocity = 1.875 x average
             dur = max(2.0, 1.875 * dist / speed_deg_s)
+            if seconds:
+                dur, peak = home_time(dist, seconds)
+                speed_deg_s = max(peak, 10.0)
             # motors outside their range only get back once torque is on: allow that much lag
             excess = max([max(lim[i][0] - cur[i], cur[i] - lim[i][1], 0) for i in self.mmap.ids]) / TPR * 180 / np.pi
             self.bus.set_profile({i: np.radians(1.2 * speed_deg_s) * TPR for i in self.mmap.ids})

@@ -1,0 +1,32 @@
+{
+ "_doc": "Teleoperation settings (t2r/teleop.py). leader_ma = Goal Current of the leader motor: it holds the pose below this current and yields to the hand above it. leader: 'guide' = moved by hand, 'hold' = keeps its start pose. gravity_ma = ESTIMATED worst case with the trunk upright (t2r/gravity.py), for reference only; tune with teleop.py --measure. follower_ma: null = leave the motor's current setting. leader_ma/leader can be edited while teleop runs. Ports: use /dev/serial/by-id/... (ttyUSB numbers can swap).",
+ "baud": 1000000,
+ "leader": {"port": "", "map": "config/robot_map.json"},
+ "follower": {"port": "", "map": "config/robot_map.json"},
+ "rate_hz": 50,
+ "home_s": 3,
+ "sync_deg_s": 20,
+ "max_lag_deg": 25,
+ "motors": [
+  {"id": 1, "name": "lower_body_yaw", "leader": "hold", "leader_ma": 1000, "gravity_ma": 0, "follower_ma": null},
+  {"id": 2, "name": "lower_body_pitch", "leader": "hold", "leader_ma": 4500, "gravity_ma": 3681, "follower_ma": null},
+  {"id": 3, "name": "lower_body_roll", "leader": "hold", "leader_ma": 3500, "gravity_ma": 2780, "follower_ma": null},
+  {"id": 4, "name": "upper_body_roll", "leader": "hold", "leader_ma": 3500, "gravity_ma": 2780, "follower_ma": null},
+  {"id": 5, "name": "upper_body_pitch", "leader": "hold", "leader_ma": 4500, "gravity_ma": 3795, "follower_ma": null},
+  {"id": 6, "name": "head_yaw", "leader": "guide", "leader_ma": 150, "gravity_ma": 0, "follower_ma": null},
+  {"id": 7, "name": "head_roll", "leader": "guide", "leader_ma": 150, "gravity_ma": 7, "follower_ma": null},
+  {"id": 8, "name": "headd_pitch", "leader": "guide", "leader_ma": 150, "gravity_ma": 4, "follower_ma": null},
+  {"id": 11, "name": "right_collar_roll", "leader": "guide", "leader_ma": 600, "gravity_ma": 23, "follower_ma": null},
+  {"id": 12, "name": "right_collar_pitch", "leader": "guide", "leader_ma": 2900, "gravity_ma": 2450, "follower_ma": null},
+  {"id": 13, "name": "right_shoulder_pitch", "leader": "guide", "leader_ma": 1500, "gravity_ma": 1251, "follower_ma": null},
+  {"id": 14, "name": "right_shoulder_roll", "leader": "guide", "leader_ma": 1550, "gravity_ma": 1293, "follower_ma": null},
+  {"id": 15, "name": "right_elbow_yaw", "leader": "guide", "leader_ma": 300, "gravity_ma": 185, "follower_ma": null},
+  {"id": 16, "name": "right_elbow_pitch", "leader": "guide", "leader_ma": 300, "gravity_ma": 185, "follower_ma": null},
+  {"id": 21, "name": "left_collar_roll", "leader": "guide", "leader_ma": 600, "gravity_ma": 23, "follower_ma": null},
+  {"id": 22, "name": "left_collar_pitch", "leader": "guide", "leader_ma": 2900, "gravity_ma": 2450, "follower_ma": null},
+  {"id": 23, "name": "left_shoulder_pitch", "leader": "guide", "leader_ma": 1500, "gravity_ma": 1251, "follower_ma": null},
+  {"id": 24, "name": "left_shoulder_roll", "leader": "guide", "leader_ma": 1550, "gravity_ma": 1293, "follower_ma": null},
+  {"id": 25, "name": "left_elbow_yaw", "leader": "guide", "leader_ma": 300, "gravity_ma": 185, "follower_ma": null},
+  {"id": 26, "name": "left_elbow_pitch", "leader": "guide", "leader_ma": 300, "gravity_ma": 185, "follower_ma": null}
+ ]
+}

@@ -1,0 +1,11 @@
+# robot side (.venv): retargeting, viewer, motors, teleoperation. Text-to-motion uses its own conda env.
+numpy
+scipy
+trimesh
+python-fcl
+fast-simplification
+viser
+matplotlib
+imageio
+imageio-ffmpeg
+dynamixel-sdk

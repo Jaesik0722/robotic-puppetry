@@ -3,9 +3,13 @@ a text box to generate new motions (MoMask / HY-Motion), and optionally the REAL
 a transparent "ghost" URDF driven by the motors' position feedback, a torque ON/OFF button
 (OFF at start: read-only), and play-on-robot.
 
+Mode selector (top): "Diffusion" shows one robot as described above, "Teleop" shows the leader and
+the follower robot (teleop_panel.py, config/teleop.json).
+
     .venv/bin/python t2r/viewer.py                                       # simulation only
     .venv/bin/python t2r/viewer.py --robot /dev/ttyUSB0 --baud 1000000   # + real robot
     .venv/bin/python t2r/viewer.py --robot fake                          # + simulated motors
+    .venv/bin/python t2r/viewer.py --teleop                              # start in teleop mode
     -> open http://localhost:8080
 """
 import glob, json, os, subprocess, sys, threading, time
@@ -17,8 +21,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from robot import Robot, ROOT
 from retarget import Retargeter, to_robot
 from render import low_poly, CHAINS
+from hardware import MotorMap, INIT_TICK
+from teleop_panel import TeleopPanel
 
 OUT = os.path.join(ROOT, 'outputs')
+DIFFUSION, TELEOP = 'Diffusion (1 robot)', 'Teleop (2 robots)'
 BACKENDS = {  # name -> (python of its conda env, script)
     'MoMask (fast)': (os.path.expanduser('~/anaconda3/envs/momask/bin/python'), 'gen_momask.py'),
     'HY-Motion Lite': (os.path.expanduser('~/anaconda3/envs/hymotion/bin/python'), 'gen_hymotion.py'),
@@ -31,7 +38,7 @@ def wxyz(R):
     return (w, x, y, z)
 
 
-def main(port=8080, robot_port=None, baud=1_000_000):
+def main(port=8080, robot_port=None, baud=1_000_000, start_teleop=False):
     robot = Robot()
     rt = Retargeter(robot)
     server = viser.ViserServer(port=port, label='text -> robot')
@@ -66,7 +73,11 @@ def main(port=8080, robot_port=None, baud=1_000_000):
             for link, h in fr.items():
                 h.wxyz, h.position = wxyz(T[link][:3, :3]), T[link][:3, 3]
 
-    frames = add_robot('/robot')
+    # everything of the diffusion mode hangs under /diffusion, so one switch hides it
+    diffusion_root = server.scene.add_frame('/diffusion', show_axes=False)
+    frames = add_robot('/diffusion/robot')
+    mm = MotorMap()
+    pose_frames(frames, mm.ticks_to_q({i: INIT_TICK for i in mm.ids}, robot.dof))  # base pose until a motion is loaded
     seg_cols = np.array([[(150, 150, 150)] * 2 if c < 2 else [(40, 40, 40)] * 2 if c == 2 else
                          [(214, 39, 40)] * 2 if c == 3 else [(31, 119, 180)] * 2
                          for c, ch in enumerate(CHAINS) for _ in ch[:-1]])
@@ -83,7 +94,7 @@ def main(port=8080, robot_port=None, baud=1_000_000):
                 h.wxyz, h.position = wxyz(T[link][:3, :3]), T[link][:3, 3]
             J = state['Jr'][t]
             segs = np.array([[J[a], J[b]] for ch in CHAINS for a, b in zip(ch[:-1], ch[1:])])
-            server.scene.add_line_segments('/human', segs, seg_cols, thickness=0.012)
+            server.scene.add_line_segments('/diffusion/human', segs, seg_cols, thickness=0.012)
 
     def motions():
         return sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(OUT, '*', 'joints.npy')))
@@ -114,16 +125,21 @@ def main(port=8080, robot_port=None, baud=1_000_000):
         speed_info()
 
     # ---------------- generation panel (top of the sidebar) ----------------
-    server.gui.add_markdown('### Text → robot\nDescribe a motion, pick a model, press **Generate**.')
-    prompt = server.gui.add_text('Prompt', 'a person waves with both hands', multiline=True)
-    backend = server.gui.add_dropdown('Model', list(BACKENDS), initial_value='HY-Motion Lite')
-    length = server.gui.add_number('Seconds', 5.0, min=0.0, max=12.0, step=0.5,
-                                   hint='MoMask: max 9.8 s (0 = let it decide). HY-Motion: max 12 s.')
-    seed = server.gui.add_number('Seed (0 = random)', 0, min=0, max=99999, step=1)
-    gen_btn = server.gui.add_button('Generate', color='green', icon=viser.Icon.PLAYER_PLAY)
-    status = server.gui.add_markdown('')
+    mode = server.gui.add_dropdown('Mode', [DIFFUSION, TELEOP], initial_value=DIFFUSION)
+    mode_md = server.gui.add_markdown('')
+    gen_folder = server.gui.add_folder('Text → robot')
+    with gen_folder:
+        server.gui.add_markdown('Describe a motion, pick a model, press **Generate**.')
+        prompt = server.gui.add_text('Prompt', 'a person waves with both hands', multiline=True)
+        backend = server.gui.add_dropdown('Model', list(BACKENDS), initial_value='HY-Motion Lite')
+        length = server.gui.add_number('Seconds', 5.0, min=0.0, max=12.0, step=0.5,
+                                       hint='MoMask: max 9.8 s (0 = let it decide). HY-Motion: max 12 s.')
+        seed = server.gui.add_number('Seed (0 = random)', 0, min=0, max=99999, step=1)
+        gen_btn = server.gui.add_button('Generate', color='green', icon=viser.Icon.PLAYER_PLAY)
+        status = server.gui.add_markdown('')
 
-    with server.gui.add_folder('Playback'):
+    playback_folder = server.gui.add_folder('Playback')
+    with playback_folder:
         dd = server.gui.add_dropdown('Motion', motions() or ['(none)'])
         play = server.gui.add_checkbox('Play', True)
         pspeed = server.gui.add_slider('Playback speed', 0.05, 1.0, 0.05, 0.5,
@@ -149,7 +165,46 @@ def main(port=8080, robot_port=None, baud=1_000_000):
 
     state['busy'] = False
     hw = setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play, robot_port, baud,
-                           frames, meshes, pspeed) if robot_port else None
+                           frames, meshes, pspeed, rt) if robot_port else None
+    teleop = TeleopPanel(server, robot, add_robot, pose_frames)
+    current = {'mode': DIFFUSION}
+
+    def set_mode(new):
+        """Switch what is shown. The other mode's buses are closed first (they may be the same port);
+        torque is never changed by switching."""
+        if new == current['mode']:
+            return
+        if new == TELEOP and hw and hw['player'] is not None and hw['player'].running:
+            mode_md.content = '⚠️ Stop the robot playback before switching.'
+            mode.value = current['mode']
+            return
+        mode_md.content = ''
+        current['mode'] = new
+        tele = new == TELEOP
+        if tele and hw:
+            hw['disconnect']()
+        teleop.show(tele)
+        diffusion_root.visible = not tele
+        for f in [gen_folder, playback_folder] + (hw['folders'] if hw else []):
+            f.visible = not tele
+        for c in server.get_clients().values():
+            aim(c)
+        if not tele and hw:
+            hw['connect']()
+
+    def aim(client):
+        """Look at the front of the robot(s): they face -y."""
+        x, dist = (0.19, 2.3) if current['mode'] == TELEOP else (0.45, 1.6)
+        client.camera.position, client.camera.look_at = (x, -dist, 0.7), (x, 0.2, 0.3)
+
+    server.on_client_connect(aim)
+
+    @mode.on_update
+    def _(_):
+        try:
+            set_mode(mode.value)
+        except Exception as e:
+            mode_md.content = f'❌ {type(e).__name__}: {e}'
 
     @slider.on_update
     def _(_):
@@ -207,8 +262,14 @@ def main(port=8080, robot_port=None, baud=1_000_000):
         dd.options = sorted(motions(), key=lambda m: -os.path.getmtime(os.path.join(OUT, m, 'joints.npy')))
         dd.value = dd.options[0]
         load(dd.value)
+    if start_teleop:
+        mode.value = TELEOP
+        set_mode(TELEOP)
     print(f'viewer on http://localhost:{port}')
     while True:
+        if current['mode'] == TELEOP:
+            time.sleep(0.1)
+            continue
         pl = hw['player'] if hw else None
         if pl is not None and pl.phase == 'play' and pl.progress and state['q'] is not None:
             k, _ = pl.progress  # follow the real robot's playback
@@ -226,17 +287,18 @@ def main(port=8080, robot_port=None, baud=1_000_000):
 
 
 def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play, robot_port, baud,
-                      sim_frames, meshes, speed):
+                      sim_frames, meshes, speed, rt):
     """Real-robot panel: ghost from feedback, torque toggle (OFF at start), play/stop on the robot,
     per-motor direction fix, and (re)connect when the adapter / power was unplugged."""
     from hardware import MotorMap, DxlBus, FakeBus, Player, prepare
     mmap = MotorMap()
     hw = {'player': None, 'thread': None}
-    with server.gui.add_folder('Real robot', expand_by_default=True):
+    robot_folder = server.gui.add_folder('Real robot', expand_by_default=True)
+    with robot_folder:
         rstatus = server.gui.add_markdown('connecting ...')
         connect_btn = server.gui.add_button('Connect', icon=viser.Icon.PLUG, hint=f'{robot_port} @ {baud} baud')
         torque_btn = server.gui.add_button('Torque OFF (reading only)', color='gray', icon=viser.Icon.POWER,
-                                           hint='Click to power the motors (they hold their current pose).')
+                                           hint='Click to power the motors: they move from the current pose to the base pose in 3 s.')
         show_ghost = server.gui.add_checkbox('Show measured pose (ghost)', True)
         real_only = server.gui.add_checkbox('Hide generated motion robot', False,
                                             hint='Hide the playback robot and draw the real robot (feedback) opaque')
@@ -246,12 +308,13 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
         play_btn = server.gui.add_button('Play selected motion on robot', color='orange', icon=viser.Icon.ROBOT)
         stop_btn = server.gui.add_button('STOP (hold pose)', color='red', icon=viser.Icon.PLAYER_STOP)
         errs_md = server.gui.add_markdown('')
-    with server.gui.add_folder('Motor directions (invert)', expand_by_default=False):
+    flip_folder = server.gui.add_folder('Motor directions (invert)', expand_by_default=False)
+    with flip_folder:
         server.gui.add_markdown('Torque OFF, move a joint by hand: if the ghost moves the other way, tick it. '
                                 'Saved to config/robot_map.json.')
         flip_boxes = {m['id']: server.gui.add_checkbox(f"{m['id']} {m['name']}", bool(m.get('flipped', False)))
                       for m in mmap.motors}
-    ghost = add_robot('/ghost', ghost=True)
+    ghost = add_robot('/diffusion/ghost', ghost=True)
     log_lines = []
 
     def log(msg):
@@ -317,9 +380,12 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
         if p.running:
             log('stop the playback first')
             return
+        if not p.torque_on:
+            go_init(seconds=3.0)
+            return
         try:
-            p.set_torque(not p.torque_on)
-            log('torque ' + ('ON: holding the current pose' if p.torque_on else 'OFF: reading only'))
+            p.set_torque(False)
+            log('torque OFF: reading only')
         except Exception as e:
             log(f'torque: {e}')
         refresh_torque_btn()
@@ -335,6 +401,7 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
                 log('turn torque OFF before changing directions')
                 return
             mmap.flip(mid)
+            rt.lb, rt.ub = rt._bounds()  # the joint limits depend on the direction
             log(f"{m['name']}: direction {'INVERTED' if m['flipped'] else 'restored'} (saved). "
                 'Re-generate/retarget motions before playing.')
         box.on_update(on_flip)
@@ -344,7 +411,7 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
         on = real_only.value
         for h in sim_frames.values():
             h.visible = not on
-        for h, normal in meshes['/ghost']:
+        for h, normal in meshes['/diffusion/ghost']:
             h.opacity = None if on else 0.35
             h.color = normal if on else (26, 217, 191)
         if on and not show_ghost.value:
@@ -384,8 +451,8 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
         hw['thread'].start()
         refresh_torque_btn()
 
-    @init_btn.on_click
-    def _(_):
+    def go_init(**kw):
+        """Torque on (if needed) and move to the base pose, in the background."""
         p = hw['player']
         if p is None or p.running:
             return
@@ -394,7 +461,7 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
         def job():
             init_btn.disabled = play_btn.disabled = True
             try:
-                p.go_init(speed_deg_s=20.0)
+                p.go_init(**kw)
             except Exception as e:
                 log(f'ERROR: {e}')
                 try:
@@ -405,6 +472,8 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
                 init_btn.disabled = play_btn.disabled = False
                 refresh_torque_btn()
         threading.Thread(target=job, daemon=True).start()
+
+    init_btn.on_click(lambda _: go_init(speed_deg_s=20.0))
 
     def speed_report():
         """Which motors would still be slowed by their speed cap at this playback speed."""
@@ -468,6 +537,14 @@ def setup_robot_panel(server, robot, state, add_robot, pose_frames, slider, play
                 time.sleep(min(1.0, 0.1 * fails))
             time.sleep(0.04)
 
+    def disconnect():
+        """Release the port (torque unchanged), e.g. for the teleop mode."""
+        p, hw['player'] = hw['player'], None
+        if p is not None:
+            p.bus.close()
+        set_connected(False)
+
+    hw.update(connect=connect, disconnect=disconnect, folders=[robot_folder, flip_folder])
     connect()
     threading.Thread(target=feedback_loop, daemon=True).start()
     return hw
@@ -478,5 +555,6 @@ if __name__ == '__main__':
     ap.add_argument('port', nargs='?', type=int, default=8080, help='web port')
     ap.add_argument('--robot', default=None, help='serial port of the Dynamixel bus (e.g. /dev/ttyUSB0), or "fake"')
     ap.add_argument('--baud', type=int, default=1_000_000)
+    ap.add_argument('--teleop', action='store_true', help='start in teleop mode (two robots)')
     a = ap.parse_args()
-    main(a.port, a.robot, a.baud)
+    main(a.port, a.robot, a.baud, a.teleop)
